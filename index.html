@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>HRJ - قفل هوشمند</title>
+    <style>
+        * { margin:0; padding:0; box-sizing:border-box; user-select:none; }
+        body { background:#0a0f0a; color:#a0f0a0; font-family:'Courier New', monospace; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:100vh; padding:10px; text-shadow:0 0 5px #0f0; }
+        h1 { font-size:2rem; letter-spacing:4px; margin-bottom:10px; color:#8f8; border-bottom:2px solid #3a5; padding-bottom:5px; }
+        .video-container { position:relative; width:100%; max-width:800px; aspect-ratio:4/3; background:#111; border:4px solid #3a5; border-radius:12px; overflow:hidden; box-shadow:0 0 30px #1f3; }
+        video, canvas { position:absolute; top:0; left:0; width:100%; height:100%; object-fit:cover; }
+        video { transform: none; } /* بدون آینه‌سازی CSS */
+        canvas { pointer-events:auto; z-index:5; }
+        video.night-vision { filter:brightness(1.3) contrast(1.8) hue-rotate(90deg) sepia(0.8); }
+        video.thermal { filter:brightness(1.2) contrast(1.5) hue-rotate(180deg) saturate(3); }
+        video.invert { filter:invert(1); }
+        video.grayscale { filter:grayscale(1); }
+        .hud { position:absolute; top:0; left:0; width:100%; height:100%; pointer-events:none; color:#8f8; font-weight:bold; z-index:10; text-shadow:0 0 8px #0f0; }
+        .hud .compass { position:absolute; top:10px; left:10px; background:rgba(0,20,0,0.7); padding:5px 10px; border:1px solid #3a5; border-radius:20px; font-size:1.2rem; backdrop-filter:blur(2px); }
+        .hud .reticle { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); width:60px; height:60px; border:2px solid #8f8; border-radius:50%; box-shadow:0 0 15px #0f0; }
+        .hud .reticle::before, .hud .reticle::after { content:''; position:absolute; background:#8f8; }
+        .hud .reticle::before { width:2px; height:30px; top:15px; left:29px; }
+        .hud .reticle::after { width:30px; height:2px; top:29px; left:15px; }
+        .hud .info-panel { position:absolute; bottom:10px; left:10px; background:rgba(0,10,0,0.8); border:1px solid #3a5; border-radius:8px; padding:8px 12px; font-size:1rem; line-height:1.8; backdrop-filter:blur(3px); }
+        .hud .target-info { position:absolute; top:10px; right:10px; background:rgba(0,10,0,0.8); border:1px solid #3a5; border-radius:8px; padding:8px 15px; text-align:left; direction:ltr; }
+        .hud .threat-level { position:absolute; bottom:10px; right:10px; background:rgba(20,0,0,0.8); border:1px solid #f33; border-radius:20px; padding:6px 15px; color:#f88; font-size:1.2rem; text-shadow:0 0 8px #f00; }
+        .controls, .filter-menu { transition:opacity 0.2s, visibility 0.2s; }
+        .controls { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; margin:15px 0 10px; max-width:800px; }
+        .btn { background:#1a2a1a; border:2px solid #3a5; color:#8f8; font-family:inherit; font-size:1.1rem; font-weight:bold; padding:12px 24px; border-radius:40px; cursor:pointer; transition:0.2s; flex:1 0 auto; min-width:120px; text-shadow:0 0 5px #0f0; box-shadow:0 0 10px #1f3; }
+        .btn:active { background:#2f4a2f; transform:scale(0.96); box-shadow:0 0 20px #3f5; }
+        .btn.camera { background:#1a1a2a; border-color:#67f; color:#aaf; text-shadow:0 0 5px #22f; }
+        .btn.fullscreen { background:#2a2a1a; border-color:#fa3; color:#fd8; text-shadow:0 0 5px #fd0; }
+        .btn.retry { background:#2a1a2a; border-color:#f6f; color:#faf; text-shadow:0 0 5px #f0f; }
+        .filter-menu { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; margin:10px 0; max-width:800px; }
+        .filter-btn { background:#1f2a1f; border:1px solid #3a5; color:#8f8; padding:10px 16px; font-size:1rem; border-radius:30px; cursor:pointer; transition:0.2s; flex:1 0 auto; min-width:100px; text-shadow:0 0 3px #0f0; }
+        .filter-btn.active { background:#3f5; color:#020; border-color:#8f8; box-shadow:0 0 15px #0f0; }
+        #status { background:#0f150f; padding:12px 25px; border-radius:40px; margin:10px 0 5px; font-size:1rem; color:#8f8; border:1px solid #3a5; max-width:800px; text-align:center; white-space:pre-wrap; direction:ltr; }
+        .warning { background:#2f1f1f; border-color:#f55; color:#faa; }
+        .fullscreen-active .controls, .fullscreen-active .filter-menu, .fullscreen-active #status, .fullscreen-active .warning { opacity:0; visibility:hidden; }
+        .video-container:-webkit-full-screen { width:100vw; height:100vh; max-width:none; border:none; border-radius:0; }
+        .video-container:fullscreen { width:100vw; height:100vh; max-width:none; border:none; border-radius:0; }
+        @media (max-width:600px) { h1 { font-size:1.5rem; } .btn { font-size:1rem; padding:10px 16px; min-width:110px; } .filter-btn { min-width:calc(50% - 8px); } }
+    </style>
+</head>
+<body>
+    <h1>HRJ</h1>
+    <div class="video-container" id="videoContainer">
+        <video id="video" autoplay playsinline></video>
+        <canvas id="canvas"></canvas>
+        <div class="hud">
+            <div class="compass" id="compass">N 0°</div>
+            <div class="reticle"></div>
+            <div class="info-panel"><span id="personCount">0</span> HUMANS<br>DIST: <span id="distance">—</span> m</div>
+            <div class="target-info">LOCK: <span id="lockStatus">—</span></div>
+            <div class="threat-level" id="threatLevel">THREAT: LOW</div>
+        </div>
+    </div>
+    <div class="controls">
+        <button id="frontCam" class="btn camera">📱 FRONT</button>
+        <button id="backCam" class="btn camera">📷 REAR</button>
+        <button id="fullscreenBtn" class="btn fullscreen">⛶ FULLSCREEN</button>
+        <button id="retryModelBtn" class="btn retry">🔄 تلاش مجدد</button>
+    </div>
+    <div class="filter-menu">
+        <button class="filter-btn active" data-filter="none">◉ NORMAL</button>
+        <button class="filter-btn" data-filter="night-vision">🌙 NIGHT</button>
+        <button class="filter-btn" data-filter="thermal">🔥 THERMAL</button>
+        <button class="filter-btn" data-filter="invert">🎞️ INVERT</button>
+        <button class="filter-btn" data-filter="grayscale">⚫ MONO</button>
+    </div>
+    <div id="status">[SYSTEM] بارگذاری ماژول‌ها...</div>
+    <div class="warning" id="permissionWarning" style="display:none;">⚠️ دسترسی به دوربین رد شد. مجوز دهید.</div>
+
+    <!-- فقط face-api از CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+    <script>
+    (function() {
+        // عناصر DOM
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const statusDiv = document.getElementById('status');
+        const permissionWarning = document.getElementById('permissionWarning');
+        const frontBtn = document.getElementById('frontCam');
+        const backBtn = document.getElementById('backCam');
+        const fullscreenBtn = document.getElementById('fullscreenBtn');
+        const retryBtn = document.getElementById('retryModelBtn');
+        const videoContainer = document.getElementById('videoContainer');
+        const filterButtons = document.querySelectorAll('.filter-btn');
+        const personCountSpan = document.getElementById('personCount');
+        const distanceSpan = document.getElementById('distance');
+        const threatLevelDiv = document.getElementById('threatLevel');
+        const compassDiv = document.getElementById('compass');
+        const lockStatusSpan = document.getElementById('lockStatus');
+
+        // وضعیت
+        let currentStream = null;
+        let detectionInterval = null;
+        let modelLoaded = false;
+        let detectionActive = false;
+        let currentFilter = 'none';
+        let lastDetections = { persons: [] };
+        let lockedTarget = null;
+        let isFrontCamera = false;   // تشخیص نوع دوربین
+
+        // تابع ساده برای بیپ
+        function beep() {
+            try {
+                let audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                let osc = audioCtx.createOscillator();
+                let gain = audioCtx.createGain();
+                osc.connect(gain); gain.connect(audioCtx.destination);
+                osc.frequency.value = 880;
+                gain.gain.value = 0.2;
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.15);
+            } catch (e) {}
+        }
+
+        // تمام صفحه
+        fullscreenBtn.addEventListener('click', () => {
+            if (videoContainer.requestFullscreen) videoContainer.requestFullscreen();
+            else if (videoContainer.webkitRequestFullscreen) videoContainer.webkitRequestFullscreen();
+            else if (videoContainer.msRequestFullscreen) videoContainer.msRequestFullscreen();
+        });
+        document.addEventListener('fullscreenchange', () => document.body.classList.toggle('fullscreen-active', !!document.fullscreenElement));
+        document.addEventListener('webkitfullscreenchange', () => document.body.classList.toggle('fullscreen-active', !!document.webkitFullscreenElement));
+        document.addEventListener('msfullscreenchange', () => document.body.classList.toggle('fullscreen-active', !!document.msFullscreenElement));
+
+        // قطب‌نما
+        if (window.DeviceOrientationEvent) {
+            window.addEventListener('deviceorientation', e => { if (e.alpha !== null) compassDiv.innerText = `N ${Math.round(e.alpha)}°`; });
+        } else {
+            let angle = 0; setInterval(() => { angle = (angle+1)%360; compassDiv.innerText = `N ${angle}°`; }, 200);
+        }
+
+        // فیلترها
+        filterButtons.forEach(btn => {
+            btn.addEventListener('click', () => {
+                filterButtons.forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                currentFilter = btn.dataset.filter;
+                video.className = '';
+                if (currentFilter !== 'none') video.classList.add(currentFilter);
+            });
+        });
+
+        // بارگذاری face-api
+        async function loadModels() {
+            statusDiv.innerText = '[SYSTEM] بارگذاری مدل تشخیص چهره...';
+            try {
+                await faceapi.nets.tinyFaceDetector.loadFromUri('https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@master/weights/');
+                modelLoaded = true;
+                statusDiv.innerText = '[SYSTEM] مدل آماده است. دوربین را فعال کنید.';
+                if (currentStream && video.videoWidth && !detectionActive) startDetection();
+            } catch (err) {
+                statusDiv.innerText = '[ERROR] بارگذاری مدل ناموفق. اتصال را بررسی کنید.';
+                console.error(err);
+            }
+        }
+        loadModels();
+        retryBtn.addEventListener('click', loadModels);
+
+        // تنظیم ابعاد کانواس
+        function setCanvasSize() {
+            if (video.videoWidth && video.videoHeight) {
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+            }
+        }
+
+        // تخمین فاصله (تقریبی)
+        function estimateDistance(w) {
+            return w > 0 ? (0.5 * 600) / w : null;
+        }
+
+        // بروزرسانی هدف قفل شده
+        function updateLockedTarget() {
+            if (!lockedTarget || !lastDetections.persons.length) {
+                lockedTarget = null;
+                lockStatusSpan.innerText = '—';
+                return;
+            }
+            const prev = lockedTarget.lastCenter;
+            let bestDist = Infinity, best = null;
+            for (let p of lastDetections.persons) {
+                const [x, y, w, h] = p.bbox;
+                const c = [x + w/2, y + h/2];
+                const d = Math.hypot(c[0] - prev[0], c[1] - prev[1]);
+                if (d < bestDist && d < 200) { bestDist = d; best = p; }
+            }
+            if (best) {
+                lockedTarget = { ...best, lastCenter: [best.bbox[0] + best.bbox[2]/2, best.bbox[1] + best.bbox[3]/2] };
+                lockStatusSpan.innerText = 'ACTIVE';
+            } else {
+                lockedTarget = null;
+                lockStatusSpan.innerText = 'LOST';
+            }
+        }
+
+        // رسم روی کانواس (با پشتیبانی از برعکس‌سازی برای دوربین جلو)
+        function drawOverlay() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (!canvas.width || !canvas.height) return;
+
+            // اگر دوربین جلو فعال است، canvas را برعکس می‌کنیم تا تصویر غیرآینه‌ای شود
+            if (isFrontCamera) {
+                ctx.save();
+                ctx.translate(canvas.width, 0);
+                ctx.scale(-1, 1);
+            }
+
+            // کشیدن ویدیو (با transform اعمال‌شده)
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+            const persons = lastDetections.persons || [];
+            persons.forEach(p => {
+                const [x, y, w, h] = p.bbox; // x اصلی از detection (بدون transform)
+                const isLocked = lockedTarget && lockedTarget.bbox[0] === p.bbox[0] && lockedTarget.bbox[1] === p.bbox[1];
+                ctx.strokeStyle = isLocked ? '#ff3333' : '#33aaff';
+                ctx.lineWidth = isLocked ? 5 : 3;
+                ctx.strokeRect(x, y, w, h);
+                const dist = estimateDistance(w);
+                if (dist) {
+                    ctx.fillStyle = '#fff';
+                    ctx.font = 'bold 14px monospace';
+                    ctx.fillText(dist.toFixed(1) + 'm', x + 5, y - 5);
+                }
+                if (isLocked) {
+                    const cx = canvas.width / 2, cy = canvas.height / 2;
+                    const tx = x + w/2, ty = y + h/2;
+                    ctx.beginPath();
+                    ctx.strokeStyle = '#ffaa00';
+                    ctx.lineWidth = 2;
+                    ctx.setLineDash([5, 5]);
+                    ctx.moveTo(cx, cy);
+                    ctx.lineTo(tx, ty);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                }
+            });
+
+            if (isFrontCamera) {
+                ctx.restore();
+            }
+
+            personCountSpan.innerText = persons.length;
+            let minDist = Infinity;
+            persons.forEach(p => { let d = estimateDistance(p.bbox[2]); if (d && d < minDist) minDist = d; });
+            distanceSpan.innerText = minDist !== Infinity ? minDist.toFixed(1) : '—';
+            threatLevelDiv.innerText = persons.length === 0 ? 'THREAT: LOW' : persons.length <= 2 ? 'THREAT: MEDIUM' : 'THREAT: HIGH';
+        }
+
+        // حلقه تشخیص
+        async function runDetection() {
+            if (!detectionActive || !video.videoWidth || video.readyState < 2 || !modelLoaded) return;
+            try {
+                const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }));
+                lastDetections.persons = detections.map(d => ({ 
+                    class: 'person', 
+                    bbox: [d.box.x, d.box.y, d.box.width, d.box.height] 
+                }));
+                statusDiv.innerText = `[SYSTEM] تشخیص: ${lastDetections.persons.length} انسان`;
+            } catch (e) {
+                statusDiv.innerText = '[ERROR] خطا در تشخیص: ' + e.message;
+            }
+            updateLockedTarget();
+            drawOverlay();
+        }
+
+        function startDetection() {
+            if (detectionInterval) clearInterval(detectionInterval);
+            detectionInterval = setInterval(runDetection, 200);
+            detectionActive = true;
+        }
+
+        // قفل با لمس ۱۰ ثانیه (با در نظر گرفتن برعکس‌سازی دوربین جلو)
+        let touchTimer;
+        function handleDown(clientX, clientY) {
+            if (!lastDetections.persons.length) return;
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            let canvasX = (clientX - rect.left) * scaleX;
+            let canvasY = (clientY - rect.top) * scaleY;
+
+            // اگر دوربین جلو فعال است، مختصات لمس را برعکس می‌کنیم تا با فضای اصلی detection هماهنگ شود
+            if (isFrontCamera) {
+                canvasX = canvas.width - canvasX;
+            }
+
+            for (let p of lastDetections.persons) {
+                const [x, y, w, h] = p.bbox; // مختصات اصلی
+                if (canvasX >= x && canvasX <= x + w && canvasY >= y && canvasY <= y + h) {
+                    statusDiv.innerText = '[SYSTEM] لمس شد، ۱۰ ثانیه صبر کنید...';
+                    if (touchTimer) clearTimeout(touchTimer);
+                    touchTimer = setTimeout(() => {
+                        lockedTarget = { ...p, lastCenter: [x + w/2, y + h/2] };
+                        statusDiv.innerText = '[SYSTEM] هدف قفل شد.';
+                        beep();
+                    }, 10000);
+                    break;
+                }
+            }
+        }
+        canvas.addEventListener('touchstart', e => { e.preventDefault(); handleDown(e.touches[0].clientX, e.touches[0].clientY); });
+        canvas.addEventListener('touchmove', () => clearTimeout(touchTimer));
+        canvas.addEventListener('touchend', () => clearTimeout(touchTimer));
+        canvas.addEventListener('touchcancel', () => clearTimeout(touchTimer));
+        canvas.addEventListener('mousedown', e => { e.preventDefault(); handleDown(e.clientX, e.clientY); });
+        canvas.addEventListener('mousemove', () => clearTimeout(touchTimer));
+        canvas.addEventListener('mouseup', () => clearTimeout(touchTimer));
+        canvas.addEventListener('mouseleave', () => clearTimeout(touchTimer));
+
+        // دوربین
+        async function startCamera(facingMode) {
+            if (!navigator.mediaDevices?.getUserMedia) {
+                statusDiv.innerText = '[ERROR] مرورگر شما از دوربین پشتیبانی نمی‌کند.';
+                return;
+            }
+            if (currentStream) {
+                currentStream.getTracks().forEach(t => t.stop());
+                currentStream = null;
+            }
+            if (detectionInterval) clearInterval(detectionInterval);
+            detectionActive = false;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            lastDetections = { persons: [] };
+            lockedTarget = null;
+
+            // ثبت نوع دوربین
+            isFrontCamera = (facingMode === 'user');
+
+            try {
+                statusDiv.innerText = '[SYSTEM] درخواست دسترسی به دوربین...';
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: facingMode, width: { ideal: 640 }, height: { ideal: 480 } }
+                });
+                currentStream = stream;
+                video.srcObject = stream;
+                await video.play();
+                permissionWarning.style.display = 'none';
+                video.addEventListener('loadedmetadata', function onMeta() {
+                    video.removeEventListener('loadedmetadata', onMeta);
+                    setCanvasSize();
+                    if (modelLoaded && !detectionActive) startDetection();
+                }, { once: true });
+                if (video.videoWidth) {
+                    setCanvasSize();
+                    if (modelLoaded && !detectionActive) startDetection();
+                }
+            } catch (err) {
+                let msg = '[ERROR] دوربین: ' + err.message;
+                if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+                    msg = '[ERROR] دسترسی به دوربین رد شد.';
+                    permissionWarning.style.display = 'block';
+                } else if (err.name === 'NotFoundError') {
+                    msg = '[ERROR] دوربینی یافت نشد.';
+                }
+                statusDiv.innerText = msg;
+            }
+        }
+
+        frontBtn.addEventListener('click', () => startCamera('user'));
+        backBtn.addEventListener('click', () => startCamera('environment'));
+
+        // بررسی دوره‌ای برای شروع تشخیص
+        setInterval(() => {
+            if (modelLoaded && currentStream && video.videoWidth && !detectionActive) startDetection();
+        }, 1000);
+    })();
+    </script>
+</body>
+</html>
